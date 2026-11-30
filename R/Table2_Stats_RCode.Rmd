@@ -1,0 +1,353 @@
+---
+title: "GPS_stats"
+author: "Kalani M. Williams"
+date: "12/03/2025"
+output: html_document
+---
+
+
+```{r message=FALSE}
+# Import packages
+library(tidyverse)
+library(ggplot2)
+library(stringr)
+library(move)
+library(lubridate)
+library(glue)
+library(RColorBrewer)
+library(ggmap)
+library(leaflet)
+library(sp)
+library(dplyr)
+library(data.table)
+library(ggrepel)
+require(mapproj)
+```
+
+
+## Data Configuration
+
+#### Importing the data
+
+First we will import the data as a csv. This will import it as an R data.frame.
+
+```{r}
+# Import csv
+df_indiv_mbf <- read.csv("PATH/DATA.csv")
+
+```
+
+
+#### Making a MoveStack class object
+
+Next, we will convert the data.frame into a MoveStack class object, which is specific to the 'move' package. Using the function move(), we will tell it which columns correspond to the various data the package knows how to handle, such as latitude and longitude, and the date and time (with the format and time zone specified). You also need to tell it what coordinate reference system the data is in. Two additional pieces of data can be fed into move(): if you have tracking data from multiple individuals in the dataset, you can add the column that has the individual identifiers.
+
+```{r}
+# Convert to MoveStack object for move package
+gps <- move(x=df_indiv_mbf$location.long, y=df_indiv_mbf$location.lat, 
+              time=as.POSIXct(df_indiv_mbf$timestamp, format="%Y-%m-%d %H:%M:%OS", tz="Africa/Kampala"), 
+              proj=CRS("+proj=longlat +ellps=WGS84 +datum=WGS84"), 
+              data=df_indiv_mbf, animal=df_indiv_mbf$individual.local.identifier, sensor=df_indiv_mbf$sensor.type)
+```
+
+
+Now we can view the MoveStack object. We can see that it contains a lot of information that has been origanized into the MoveStack class structure.
+
+```{r}
+# View MoveStack object
+gps
+```
+
+While the 'move' package often automatically handles the presence of individuals in the data if you included that column above, sometimes it is useful to have a MoveStack object of just one individual (we will need that later on). The split() function allows us to make a list of MoveStack objects, where each MoveStack object has the tracking data from just one individual.
+
+```{r}
+# Create a list of MoveStack objects split by individual
+unstacked_gps <- split(gps)
+# See the type of object created
+glue('Object unstacked_gps is of type: {typeof(unstacked_gps)}')
+```
+
+#### Quick statistics: duration, distance, and speed
+
+Here we will use our list of MoveStack objects that makeup one individual each to get a few statistics for each individual. Note that the estimate of their maximum speed during tracking is conservative because it assumed they flew in a straight line during the 6 minute fix intervals, which they most likely did not.
+
+
+```{r warning=FALSE}
+
+# Create data.frame for statistics
+stat_df_indiv = data.frame()
+
+# Use for loop for through list of MoveStack objects
+# Note to self, a similar for loop could be used to color bats individually in leaflet, which behaves a little differently than the other mapping packages
+for (i in unstacked_gps) {
+  # get number of fixes for that bat
+  n <- n.locs(i)
+  # get stats
+  output = c(namesIndiv(i), sum(timeLag(i, units="mins")[1:n], na.rm=TRUE), sum(distance(i)[1:n], na.rm=TRUE), max(speed(i)[1:n], na.rm=TRUE), mean(speed(i)[1:n], na.rm=TRUE))
+  # append stats to table
+  stat_df_indiv = rbind(stat_df_indiv, output)
+}
+
+# Set column names
+colnames(stat_df_indiv) <- c('Bat ID', 'Min time outside cave (min)', 'Min distance traveled (meters)', 'Conservative estimate of max speed (m/s)', 'Conservative estimate of average speed (m/s)')
+
+# Print table
+knitr::kable(stat_df_indiv, format="markdown")
+
+```
+
+
+# Stats without 'move'
+
+#### Importing the data
+
+First we will import the data as a csv. This will import it as an R data.frame.
+
+```{r}
+# Import csv
+Filtered2023GPS <- read.csv("PATH/DATA.csv")
+
+```
+
+
+# Get stats by bat by day
+```{r}
+BatDaySummary <- Filtered2023GPS %>% 
+  group_by(BatSeasonDayScore) %>% 
+  summarize(MinAlt = min(Altitude),
+            AvgAlt = mean(Altitude),
+            MaxAlt = max(Altitude),
+            TimeLeftCave = min(TimeScore),
+            TimeReturnCave = max(TimeScore))
+
+write.csv(BatDaySummary, file = "PATH/DATA.csv", row.names = FALSE)
+```
+
+
+# By Bat By Day
+
+Taking Daily and Individual differences into account for seasonal models
+
+
+#### Importing the data
+
+First we will import the data as a csv. This will import it as an R data.frame.
+
+```{r}
+# Import csv
+FS_bybatbyday <- read.csv("PATH/DATA.csv")
+
+```
+
+
+### Run the models
+
+```{r}
+# Filter
+# Need to take out a few days from 519 and 344 from this particular dataset because they were non-foraging days.
+FS_bybatbyday_rmoutliers <- filter(FS_bybatbyday, BatDate != "519-Wet-MayDay1", BatDate != "519-Wet-MayDay4", BatDate != "344-Wet-MayDay1", BatDate != "344-Wet-MayDay3", BatDate != "344-Wet-MayDay5")
+```
+
+
+```{r}
+# Min distance traveled (meters)
+mdl <-
+  lme4::lmer(DistanceTraveled ~ Season + as.factor(Day) + (1 | Bat), data = FS_bybatbyday_rmoutliers)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+
+```{r}
+# Conservative estimate of average speed (m/s) - more a representative of amount of time spent on the move than speed!!
+mdl <-
+  lme4::lmer(AvgSpeed ~ Season + as.factor(Day) + (1 | Bat), data = FS_bybatbyday_rmoutliers)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+
+```{r}
+# N Foraging Spots
+mdl <-
+  lme4::lmer(NForgSpots_New ~ Season + as.factor(Day) + (1 | Bat), data = FS_bybatbyday_rmoutliers)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+
+```{r}
+# Average Elevation (m)
+mdl <-
+  lme4::lmer(AvgAlt ~ Season + as.factor(Day) + (1 | Bat), data = FS_bybatbyday_rmoutliers)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+
+
+```{r}
+# Time Left Cave
+mdl <-
+  lme4::lmer(TimeLeft ~ Season + as.factor(Day) + (1 | Bat), data = FS_bybatbyday_rmoutliers)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+
+```{r}
+# Time Return Cave
+mdl <-
+  lme4::lmer(TimeReturned ~ Season + as.factor(Day) + (1 | Bat), data = FS_bybatbyday_rmoutliers)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+
+# T-test - By Bat
+
+Days summarized together for consistency score
+
+
+```{r}
+# Import csv
+FS_bybat <- read.csv("PATH/DATA.csv")
+
+```
+
+
+### Test if data is normal
+
+If the p-value of shapiro-wilk test is not less than .05, the data is normally distributed.
+If the p-value of the variance test is not less than .05, the variance across groups is equivalent.
+
+```{r}
+#make this example reproducible
+set.seed(0)
+
+#create data that follows a normal distribution
+normal_data <- rnorm(200)
+
+#perform shapiro-wilk test
+shapiro.test(FS_bybat$Avg_pct_visits_across_visited_sites_CONSISTENCY_SCORE)
+
+# perform variance test to see if variation is equivalent across seasons
+var.test(Avg_pct_visits_across_visited_sites_CONSISTENCY_SCORE ~ Season, data = FS_bybat)
+```
+
+
+
+### Run that test!
+
+Because the data are normally distributed, we can use a t-test.
+Because the variance of the two groups is equivalent, we can set the var.equal to true (a student t-test as opposed to a welch's t-test)
+
+```{r}
+# Site visit consistency score (with Mise)
+# (Average percent visits across visited sites only)
+
+t.test(Avg_pct_visits_across_visited_sites_CONSISTENCY_SCORE ~ Season, var.equal = T, data = FS_bybat)
+
+```
+
+
+
+# MWU Test - Sites by Season
+
+
+
+```{r}
+# Import csv
+HSS_byseason <- read.csv("PATH/DATA.csv")
+
+```
+
+
+
+
+### Test if data is normal
+
+If the p-value of shapiro-wilk test is not less than .05, the data is normally distributed.
+If the p-value of the variance test is not less than .05, the variance across groups is equivalent.
+
+```{r}
+#make this example reproducible
+set.seed(0)
+
+#create data that follows a normal distribution
+normal_data <- rnorm(200)
+
+#perform shapiro-wilk test
+shapiro.test(HSS_byseason$Total_hectares)
+shapiro.test(HSS_byseason$bat_pct)
+
+```
+
+
+### Run that test!
+
+None were normal!!!
+So instead of t-test we will do a Mann-Whitney U Test (aka Wilcoxon rank-sum test)
+
+```{r}
+# Site visit stats (with Mise)
+
+wilcox.test(Total_hectares ~ Season, data = HSS_byseason, exact = FALSE)
+wilcox.test(bat_pct ~ Season, data = HSS_byseason, exact = FALSE)
+
+```
+
+
+
+# Number of foraging hotspots
+
+```{r}
+
+# Fisher's exact test is used for count data with low numbers of observations
+
+n_foraging_sites <- matrix(c(15, 2, 8, 9), nrow = 2, byrow = TRUE)
+rownames(n_foraging_sites) <- c("Dry", "Wet")
+colnames(n_foraging_sites) <- c("Present", "Absent")
+fisher.test(n_foraging_sites)
+
+```
+
+
+# Number of coronavirus postives
+
+```{r}
+
+# Fisher's exact test is used for count data with low numbers of observations
+
+# percent
+viral_prevalence <- matrix(c(0, 100, 8.57, 91.43), nrow = 2, byrow = TRUE)
+rownames(viral_prevalence) <- c("Dry", "Wet")
+colnames(viral_prevalence) <- c("Present", "Absent")
+fisher.test(viral_prevalence)
+
+```
+
+
+
+
+# By Season
+
+Taking sampling start time into account
+
+
+#### Importing the data
+
+First we will import the data as a csv. This will import it as an R data.frame.
+
+```{r}
+# Import csv
+BS_byseason <- read.csv("PATH/DATA.csv")
+
+```
+
+
+### Run the model
+
+
+```{r}
+# Weight
+mdl <-
+  lme4::lmer(Weight_g ~ Season + as.factor(SampleStart) + (1 | BatID), data = BS_byseason)
+  mdl |> emmeans::emmeans(~ Season)
+  mdl |> emmeans::emmeans(pairwise ~ Season)
+```
+

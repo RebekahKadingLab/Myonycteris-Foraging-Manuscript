@@ -1,0 +1,1225 @@
+---
+title: "Diet_RCode"
+output: html_document
+date: "2026-03-13"
+author: "Kalani M. Williams"
+---
+
+
+### Qimme2 to R
+
+
+```{r}
+# load packages
+library(tidyverse)
+library(qiime2R)
+library(phyloseq)
+```
+
+
+```{r}
+
+# load in data and create phyloseq data type
+
+phyloseq_Rcomb_batFeces <- qza_to_phyloseq(
+  features = "PATH/DATA.qza",      # Feature table
+  tree = "PATH/DATA.qza",    # Phylogenetic tree (optional)
+  taxonomy = "PATH/DATA.qza",   # Taxonomy table (optional)
+  metadata = "PATH/DATA.tsv" # Sample metadata
+)
+
+```
+
+```{r}
+
+# verify data
+
+sample_names(phyloseq_Rcomb_batFeces)
+rank_names(phyloseq_Rcomb_batFeces)
+ntaxa(phyloseq_Rcomb_batFeces)
+
+```
+
+```{r}
+
+# rarify
+
+set.seed(111) # keep result reproductive
+phyloseq_Rcomb_batFeces.rarefied = rarefy_even_depth(phyloseq_Rcomb_batFeces, rngseed=1, sample.size=4500, replace=F)
+
+```
+
+
+```{r include=FALSE}
+
+# Load more packages
+
+p1 <- c("tidyverse", "vegan", "BiocManager")
+p2 <- c("phyloseq", "ANCOMBC", "DESeq2", "ComplexHeatmap")
+load_package <- function(p) {
+  if (!requireNamespace(p, quietly = TRUE)) {
+    ifelse(p %in% p1, 
+           install.packages(p, repos = "http://cran.us.r-project.org/"), 
+           BiocManager::install(p))
+  }
+  library(p, character.only = TRUE, quietly = TRUE)
+}
+invisible(lapply(c(p1,p2), load_package))
+
+```
+
+
+
+# Plotting alpha diversity outside of phyloseq to include evenness and faith's
+```{r}
+
+library(picante)
+PS_pd <- pd(t(phyloseq_Rcomb_batFeces.rarefied@otu_table),phyloseq_Rcomb_batFeces.rarefied@phy_tree, include.root = F)
+
+# Add PD to the phyloseq object
+sample_data(phyloseq_Rcomb_batFeces.rarefied)$PD <- PS_pd
+
+PS_pd_values <- sample_data(phyloseq_Rcomb_batFeces.rarefied)$PD$PD
+
+
+PS_alpha_diversity <- estimate_richness(phyloseq_Rcomb_batFeces.rarefied, measure = c("Shannon", "Observed"))
+PS_en_values <- (PS_alpha_diversity$Shannon)/(log(PS_alpha_diversity$Observed))
+PS_alpha_diversity$Evenness = PS_en_values
+PS_alpha_diversity$Faith = PS_pd_values
+PS_alpha_diversity
+
+```
+```{r}
+# get means and standard deviations
+PS_and_alpha <- data.frame(PS_alpha_diversity, sample_data(phyloseq_Rcomb_batFeces.rarefied))
+PS_and_alpha_dry <- filter(PS_and_alpha, season == "Dry")
+PS_and_alpha_dry <- subset(PS_and_alpha_dry, select = c(Observed, Shannon, Evenness, Faith))
+PS_and_alpha_wet <- filter(PS_and_alpha, season == "Wet")
+PS_and_alpha_wet <- subset(PS_and_alpha_wet, select = c(Observed, Shannon, Evenness, Faith))
+apply(PS_and_alpha_dry,2,mean)
+apply(PS_and_alpha_dry,2,sd)
+apply(PS_and_alpha_wet,2,mean)
+apply(PS_and_alpha_wet,2,sd)
+```
+
+
+```{r}
+
+theme_update(
+  palette.fill.discrete = c("#ff9933", "#0066ff"),
+  palette.colour.discrete = c("#ff9933", "#0066ff")
+)
+
+PS_alpha_df <- data.frame(PS_alpha_diversity, sample_data(phyloseq_Rcomb_batFeces.rarefied))
+PS_alpha_df <- tidyr::gather(PS_alpha_df, key =  "Measure", value = "Value", Observed, Shannon, Evenness, Faith)
+PS_alpha_df$Measure <- factor(PS_alpha_df$Measure, levels = c("Observed", "Evenness", "Shannon", "Faith"))
+
+PS_alpha_boxplot <- ggplot(data = PS_alpha_df, aes(x = season, y = Value, color = season)) + geom_boxplot(outliers = FALSE) + geom_point(size = 2, position = "jitter", aes(color = season), alpha = 0.5) + facet_wrap(~Measure, scale = "free", nrow = 1) + theme(axis.text.x = element_text(angle = 45, hjust = 1)) + ylab("Alpha Diversity Metric") + xlab("") + labs(color = "Season")
+PS_alpha_boxplot$layers <- PS_alpha_boxplot$layers[-3]
+PS_alpha_boxplot
+
+```
+
+
+
+
+### PCoA and Adonis
+
+```{r}
+
+
+# Jaccard
+
+# Plot
+j_Rcomb_batFeces = phyloseq::distance(phyloseq_Rcomb_batFeces.rarefied, method="jaccard")
+pcoa_j_Rcomb_batFeces = ordinate(phyloseq_Rcomb_batFeces.rarefied, method="PCoA", distance=j_Rcomb_batFeces)
+p_j_Rcomb_batFeces <- plot_ordination(phyloseq_Rcomb_batFeces.rarefied, pcoa_j_Rcomb_batFeces, color="season") + 
+  theme_classic() +
+  theme(strip.background = element_blank()) + 
+  stat_ellipse(type = "norm", linetype = 2) +
+  stat_ellipse(type = "t") + ggtitle("Jaccard") + labs(color = "Season")
+
+# Adonis
+metadata_j_Rcomb_batFeces <- data.frame(sample_data(phyloseq_Rcomb_batFeces.rarefied))
+test.adonis_j_Rcomb_batFeces <- adonis2(j_Rcomb_batFeces ~ season, data = metadata_j_Rcomb_batFeces)
+test.adonis_j_Rcomb_batFeces
+
+
+# Bray-Curtis
+
+# Plot
+bc_Rcomb_batFeces = phyloseq::distance(phyloseq_Rcomb_batFeces.rarefied, method="bray")
+pcoa_bc_Rcomb_batFeces = ordinate(phyloseq_Rcomb_batFeces.rarefied, method="PCoA", distance=bc_Rcomb_batFeces)
+p_bc_Rcomb_batFeces <- plot_ordination(phyloseq_Rcomb_batFeces.rarefied, pcoa_bc_Rcomb_batFeces, color="season") + 
+  theme_classic() +
+  theme(strip.background = element_blank()) + 
+  stat_ellipse(type = "norm", linetype = 2) +
+  stat_ellipse(type = "t") + ggtitle("Bray-Curtis") + labs(color = "Season")
+
+# Adonis
+metadata_bc_Rcomb_batFeces <- data.frame(sample_data(phyloseq_Rcomb_batFeces.rarefied))
+test.adonis_bc_Rcomb_batFeces <- adonis2(bc_Rcomb_batFeces ~ season, data = metadata_bc_Rcomb_batFeces)
+test.adonis_bc_Rcomb_batFeces
+
+
+# Unweighted UniFrac
+
+# Plot
+uu_Rcomb_batFeces = phyloseq::distance(phyloseq_Rcomb_batFeces.rarefied, method="unifrac", weighted=F)
+pcoa_uu_Rcomb_batFeces = ordinate(phyloseq_Rcomb_batFeces.rarefied, method="PCoA", distance=uu_Rcomb_batFeces)
+p_uu_Rcomb_batFeces <- plot_ordination(phyloseq_Rcomb_batFeces.rarefied, pcoa_uu_Rcomb_batFeces, color="season") + 
+  theme_classic() +
+  theme(strip.background = element_blank()) + 
+  stat_ellipse(type = "norm", linetype = 2) +
+  stat_ellipse(type = "t") + ggtitle("Unweighted UniFrac") + labs(color = "Season")
+
+# Adonis
+metadata_uu_Rcomb_batFeces <- data.frame(sample_data(phyloseq_Rcomb_batFeces.rarefied))
+test.adonis_uu_Rcomb_batFeces <- adonis2(uu_Rcomb_batFeces ~ season, data = metadata_uu_Rcomb_batFeces)
+test.adonis_uu_Rcomb_batFeces
+
+
+# Weighted UniFrac
+
+# Plot
+wu_Rcomb_batFeces = phyloseq::distance(phyloseq_Rcomb_batFeces.rarefied, method="unifrac", weighted=T)
+pcoa_wu_Rcomb_batFeces = ordinate(phyloseq_Rcomb_batFeces.rarefied, method="PCoA", distance=wu_Rcomb_batFeces)
+p_wu_Rcomb_batFeces <- plot_ordination(phyloseq_Rcomb_batFeces.rarefied, pcoa_wu_Rcomb_batFeces, color="season") + 
+  theme_classic() +
+  theme(strip.background = element_blank()) + 
+  stat_ellipse(type = "norm", linetype = 2) +
+  stat_ellipse(type = "t") + ggtitle("Weighted UniFrac") + labs(color = "Season")
+
+# Adonis
+metadata_wu_Rcomb_batFeces <- data.frame(sample_data(phyloseq_Rcomb_batFeces.rarefied))
+test.adonis_wu_Rcomb_batFeces <- adonis2(wu_Rcomb_batFeces ~ season, data = metadata_wu_Rcomb_batFeces)
+test.adonis_wu_Rcomb_batFeces
+
+
+```
+```{r}
+library(patchwork)
+multi <- ((p_j_Rcomb_batFeces | p_bc_Rcomb_batFeces) / (p_uu_Rcomb_batFeces | p_wu_Rcomb_batFeces)) + 
+  plot_annotation(tag_levels = 'A') #add figure labels
+multi #view multi-panel figure 
+```
+
+
+
+### Genus Abundance Bar Plots Using Phyloseq
+
+```{r}
+
+library(phyloseq)
+library(ggplot2)
+
+```
+
+
+# get color palette
+```{r include=FALSE}
+# Load library
+library(paletteer)
+
+scale_colour_paletteer_d("ggthemes::Classic_Cyclic")
+scale_color_paletteer_d("ggthemes::Classic_Cyclic")
+scale_fill_paletteer_d("ggthemes::Classic_Cyclic")
+paletteer_d("ggthemes::Classic_Cyclic")
+```
+
+
+```{r}
+
+# Calculate relative abundance and export RRA files
+
+phyloseq_Rcomb_batFeces.rel = transform_sample_counts(phyloseq_Rcomb_batFeces, function(x) x/sum(x)*100)
+
+# agglomerate taxa for RRA file
+glom_RRA <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Phylum', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt.RRA <- psmelt(glom_RRA)
+write.csv(phyloseq_Rcomb_batFeces.melt.RRA, file = "/Users/kalaniwilliams/Desktop/File_Structure/Primary/CSU/Kading_Lab/DTRA/Genewiz/PS_Plant/PS_phylum_RRA.csv", row.names = FALSE)
+
+glom_RRA <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Family', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt.RRA <- psmelt(glom_RRA)
+write.csv(phyloseq_Rcomb_batFeces.melt.RRA, file = "/Users/kalaniwilliams/Desktop/File_Structure/Primary/CSU/Kading_Lab/DTRA/Genewiz/PS_Plant/PS_family_RRA.csv", row.names = FALSE)
+
+glom_RRA <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Genus', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt.RRA <- psmelt(glom_RRA)
+write.csv(phyloseq_Rcomb_batFeces.melt.RRA, file = "/Users/kalaniwilliams/Desktop/File_Structure/Primary/CSU/Kading_Lab/DTRA/Genewiz/PS_Plant/PS_genus_RRA.csv", row.names = FALSE)
+
+glom_RRA <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Species', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt.RRA <- psmelt(glom_RRA)
+write.csv(phyloseq_Rcomb_batFeces.melt.RRA, file = "/Users/kalaniwilliams/Desktop/File_Structure/Primary/CSU/Kading_Lab/DTRA/Genewiz/PS_Plant/PS_species_RRA.csv", row.names = FALSE)
+
+
+```
+
+
+
+```{r}
+
+# By Season Taxa Barplot - prep part 1a
+
+# agglomerate taxa for genera analyses
+glom <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Genus', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt.perm <- psmelt(glom)
+# remove rows with no genus
+phyloseq_Rcomb_batFeces.melt.perm <- phyloseq_Rcomb_batFeces.melt.perm %>%
+  filter(!is.na(Genus) & nzchar(trimws(Genus)))
+# change to character for easy-adjusted level
+phyloseq_Rcomb_batFeces.melt.perm$Genus <- as.character(phyloseq_Rcomb_batFeces.melt.perm$Genus)
+
+```
+
+
+```{r}
+
+# By Season Taxa Barplot - prep part 2a
+
+phyloseq_Rcomb_batFeces.melt.perm <- subset(phyloseq_Rcomb_batFeces.melt.perm, select = c(Genus, Sample, season, Abundance))
+phyloseq_Rcomb_batFeces.melt.perm <- phyloseq_Rcomb_batFeces.melt.perm %>%
+  mutate(Count = case_when(
+    Abundance > 0 ~ 1,
+    Abundance <= 0 ~ 0))
+phyloseq_Rcomb_batFeces.melt.perm2 <- phyloseq_Rcomb_batFeces.melt.perm %>%
+  group_by(Genus, season) %>%
+  mutate(n_samples = sum(Count)) %>%
+  mutate(avg_abundance = mean(Abundance)) %>%
+  mutate(pct_samples = case_when(
+    season == "Dry" ~ ((n_samples/5)*100),
+    season == "Wet" ~ ((n_samples/8)*100)))
+
+phyloseq_Rcomb_batFeces.melt.perm3 <- phyloseq_Rcomb_batFeces.melt.perm2 %>%
+  subset(select = c(Genus, season, n_samples, avg_abundance, pct_samples)) %>%
+  distinct(.keep_all = TRUE)
+  
+
+
+phyloseq_Rcomb_batFeces.melt.perm4 <- phyloseq_Rcomb_batFeces.melt.perm3 %>%
+  mutate(present = case_when(
+    n_samples >= 1 ~ 1,
+    n_samples < 1 ~ 0))
+phyloseq_Rcomb_batFeces.melt.perm4 <- phyloseq_Rcomb_batFeces.melt.perm4 %>%
+  group_by(Genus) %>%
+  mutate(keep = sum(present)) %>%
+  filter(keep > 0) %>%
+  mutate(plot_avg_abundance = case_when(
+    season == "Dry" ~ (avg_abundance * -1),
+    season == "Wet" ~ (avg_abundance * 1))) %>%
+  mutate(plot_pct_samples = case_when(
+    season == "Dry" ~ (pct_samples * -1),
+    season == "Wet" ~ (pct_samples * 1)))
+
+phyloseq_Rcomb_batFeces.melt.perm_dif <- phyloseq_Rcomb_batFeces.melt.perm4 %>%
+  group_by(Genus) %>%
+  mutate(ratio = abs(plot_pct_samples) / sum(abs(plot_pct_samples)))
+
+phyloseq_Rcomb_batFeces.melt.perm_difdry <- phyloseq_Rcomb_batFeces.melt.perm_dif %>%
+  filter(season == "Dry")
+
+phyloseq_Rcomb_batFeces.melt.perm_difwet <- phyloseq_Rcomb_batFeces.melt.perm_dif %>%
+  filter(season == "Wet")
+
+```
+
+```{r}
+
+# By Season Taxa Barplot - plot 1a
+
+# set order
+phyloseq_Rcomb_batFeces.melt.perm_difdw <- inner_join(phyloseq_Rcomb_batFeces.melt.perm_difdry, phyloseq_Rcomb_batFeces.melt.perm_difwet, by = "Genus")
+phyloseq_Rcomb_batFeces.melt.perm_difdw <- phyloseq_Rcomb_batFeces.melt.perm_difdw[order(phyloseq_Rcomb_batFeces.melt.perm_difdw$ratio.x, -phyloseq_Rcomb_batFeces.melt.perm_difdw$plot_pct_samples.x, -phyloseq_Rcomb_batFeces.melt.perm_difdw$plot_pct_samples.y), ]
+genus_order <- phyloseq_Rcomb_batFeces.melt.perm_difdw$Genus
+phyloseq_Rcomb_batFeces.melt.perm4$Genus_ordered <- factor(phyloseq_Rcomb_batFeces.melt.perm4$Genus, levels = genus_order)
+
+
+options(ggplot2.discrete.fill = c("#ff9933", "#0066ff"))
+ob <- c("#ff9933", "#0066ff")
+PS_Pp_genus <- ggplot(phyloseq_Rcomb_batFeces.melt.perm4, aes(fill=season, y=Genus_ordered, x=plot_pct_samples)) + 
+  geom_bar(position="stack", stat="identity") + scale_fill_manual(values=ob) + ylab("") + xlab("Presence (%)") + labs(fill = "Season") + theme(axis.text.y = element_text(face = "italic")) + xlim(-100,100)
+PS_Pp_genus
+
+```
+
+```{r}
+
+# By Season Taxa Barplot - prep part 1b
+
+# prep
+phyloseq_Rcomb_batFeces.rel = transform_sample_counts(phyloseq_Rcomb_batFeces, function(x) x/sum(x)*100)
+# agglomerate taxa
+glom <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Genus', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt.perm <- psmelt(glom)
+# remove rows with no genus
+phyloseq_Rcomb_batFeces.melt.perm <- phyloseq_Rcomb_batFeces.melt.perm %>%
+  filter(!is.na(Genus) & nzchar(trimws(Genus)))
+# change to character for easy-adjusted level
+phyloseq_Rcomb_batFeces.melt.perm$Genus <- as.character(phyloseq_Rcomb_batFeces.melt.perm$Genus)
+
+```
+
+```{r}
+
+# By Season Taxa Barplot - prep part 2B
+
+phyloseq_Rcomb_batFeces.melt.perm <- subset(phyloseq_Rcomb_batFeces.melt.perm, select = c(Genus, Sample, season, Abundance))
+phyloseq_Rcomb_batFeces.melt.perm <- phyloseq_Rcomb_batFeces.melt.perm %>%
+  mutate(Count = case_when(
+    Abundance > 0 ~ 1,
+    Abundance <= 0 ~ 0))
+phyloseq_Rcomb_batFeces.melt.perm2 <- phyloseq_Rcomb_batFeces.melt.perm %>%
+  group_by(Genus, season) %>%
+  mutate(n_samples = sum(Count)) %>%
+  mutate(Abundance_na = na_if(Abundance, 0)) %>%
+  mutate(avg_abundance = mean(Abundance_na, na.rm = TRUE)) %>%
+  mutate(pct_samples = case_when(
+    season == "Dry" ~ ((n_samples/5)*100),
+    season == "Wet" ~ ((n_samples/8)*100)))
+
+phyloseq_Rcomb_batFeces.melt.perm3 <- phyloseq_Rcomb_batFeces.melt.perm2 %>%
+  subset(select = c(Genus, season, n_samples, avg_abundance, pct_samples)) %>%
+  distinct(.keep_all = TRUE)
+phyloseq_Rcomb_batFeces.melt.perm3 <- phyloseq_Rcomb_batFeces.melt.perm3 %>% 
+  mutate(across(everything(), ~replace(., is.nan(.), 0)))
+
+
+phyloseq_Rcomb_batFeces.melt.perm4 <- phyloseq_Rcomb_batFeces.melt.perm3 %>%
+  mutate(present = case_when(
+    n_samples >= 1 ~ 1,
+    n_samples < 1 ~ 0))
+phyloseq_Rcomb_batFeces.melt.perm4 <- phyloseq_Rcomb_batFeces.melt.perm4 %>%
+  group_by(Genus) %>%
+  mutate(keep = sum(present)) %>%
+  filter(keep > 0) %>%
+  mutate(plot_avg_abundance = case_when(
+    season == "Dry" ~ (avg_abundance * -1),
+    season == "Wet" ~ (avg_abundance * 1))) %>%
+  mutate(plot_pct_samples = case_when(
+    season == "Dry" ~ (pct_samples * -1),
+    season == "Wet" ~ (pct_samples * 1)))
+
+phyloseq_Rcomb_batFeces.melt.perm_dif <- phyloseq_Rcomb_batFeces.melt.perm4 %>%
+  group_by(Genus) %>%
+  mutate(present = case_when(
+    n_samples >= 1 ~ 1,
+    n_samples < 1 ~ 0)) %>%
+  mutate(ratio = abs(plot_avg_abundance) / sum(abs(plot_avg_abundance)))
+
+
+phyloseq_Rcomb_batFeces.melt.perm_difdry <- phyloseq_Rcomb_batFeces.melt.perm_dif %>%
+  filter(season == "Dry")
+
+phyloseq_Rcomb_batFeces.melt.perm_difwet <- phyloseq_Rcomb_batFeces.melt.perm_dif %>%
+  filter(season == "Wet")
+
+```
+
+```{r}
+
+# By Season Taxa Barplot - plot  1b
+
+# set order
+phyloseq_Rcomb_batFeces.melt.perm_difdw <- inner_join(phyloseq_Rcomb_batFeces.melt.perm_difdry, phyloseq_Rcomb_batFeces.melt.perm_difwet, by = "Genus")
+phyloseq_Rcomb_batFeces.melt.perm_difdw <- phyloseq_Rcomb_batFeces.melt.perm_difdw[order(phyloseq_Rcomb_batFeces.melt.perm_difdw$ratio.x, -phyloseq_Rcomb_batFeces.melt.perm_difdw$plot_avg_abundance.x, -phyloseq_Rcomb_batFeces.melt.perm_difdw$plot_avg_abundance.y), ]
+genus_order <- phyloseq_Rcomb_batFeces.melt.perm_difdw$Genus
+phyloseq_Rcomb_batFeces.melt.perm4$Genus_ordered <- factor(phyloseq_Rcomb_batFeces.melt.perm4$Genus, levels = genus_order)
+
+
+options(ggplot2.discrete.fill = c("#ff9933", "#0066ff"))
+ob <- c("#ff9933", "#0066ff")
+PS_RTAr_genus <- ggplot(phyloseq_Rcomb_batFeces.melt.perm4, aes(fill=season, y=Genus_ordered, x=plot_avg_abundance)) + 
+  geom_bar(position="stack", stat="identity") + scale_fill_manual(values=ob) + ylab("") + xlab("Average Relative Read Abundance (%)") + labs(fill = "Season") + theme(axis.text.y = element_text(face = "italic")) + xlim(-50,50)
+PS_RTAr_genus
+
+```
+
+```{r}
+
+#facet
+library(patchwork)
+multi_genus <- ((PS_Pp_genus | PS_RTAr_genus)) + 
+  plot_annotation(tag_levels = 'A') #add figure labels
+multi_genus #view multi-panel figure 
+
+```
+
+
+
+
+
+```{r}
+
+# Rcomb - genus - 15% cutoff
+
+
+phyloseq_Rcomb_batFeces.rel = transform_sample_counts(phyloseq_Rcomb_batFeces, function(x) x/sum(x)*100)
+
+# agglomerate taxa
+glom <- tax_glom(phyloseq_Rcomb_batFeces.rel, taxrank = 'Genus', NArm = FALSE)
+phyloseq_Rcomb_batFeces.melt <- psmelt(glom)
+# fill empty genus with family
+phyloseq_Rcomb_batFeces.melt <- phyloseq_Rcomb_batFeces.melt %>% mutate(Genus = coalesce(Genus, Family))
+# change to character for easy-adjusted level
+phyloseq_Rcomb_batFeces.melt$Genus <- as.character(phyloseq_Rcomb_batFeces.melt$Genus)
+
+phyloseq_Rcomb_batFeces.melt.keep <- phyloseq_Rcomb_batFeces.melt %>%
+  group_by(season, Genus) %>%
+  mutate(median=median(Abundance))
+phyloseq_Rcomb_batFeces.melt_sum.keep <- phyloseq_Rcomb_batFeces.melt.keep %>%
+  group_by(Sample,season,Genus) %>%
+  summarise(Abundance=sum(Abundance), med=mean(median))
+
+
+phyloseq_Rcomb_batFeces.melt <- phyloseq_Rcomb_batFeces.melt %>%
+  group_by(season, Genus) %>%
+  mutate(median=median(Abundance))
+# select group abundance >= 15%
+keep <- unique(phyloseq_Rcomb_batFeces.melt$Genus[phyloseq_Rcomb_batFeces.melt$Abundance > 15])
+phyloseq_Rcomb_batFeces.melt$Genus[!(phyloseq_Rcomb_batFeces.melt$Genus %in% keep)] <- "< 15%"
+#to get the same rows together
+phyloseq_Rcomb_batFeces.melt_sum <- phyloseq_Rcomb_batFeces.melt %>%
+  group_by(Sample,season,Genus) %>%
+  summarise(Abundance=sum(Abundance), med=mean(median))
+
+# reorder data
+phyloseq_Rcomb_batFeces.melt_order <- phyloseq_Rcomb_batFeces.melt %>%
+  group_by(Genus) %>%
+  summarise(Abundance=sum(Abundance), med=mean(median))
+phyloseq_Rcomb_batFeces.melt_order <- phyloseq_Rcomb_batFeces.melt_order[order(phyloseq_Rcomb_batFeces.melt_order$med, decreasing = TRUE), ]
+genus_order <- list(phyloseq_Rcomb_batFeces.melt_order$Genus)
+
+# modify order list to put < 15% at the end
+pindex <- which(genus_order[[1]] == "< 15%")
+genus_order <- genus_order[[1]][-pindex] 
+genus_order <- append(genus_order, "< 15%")
+```
+
+```{r}
+# set sample order if desired
+sample_order <- c("345-J23-PS", "5-PS", "349-J23-PS", "6-PS", "368-PS", "344a-PS", "345-M23-PS", "257-PS", "263-PS", "347-PS", "346a-PS", "112-M22-PS", "169-M22-PS")
+
+
+cols <- c("#C7519CFF", "#78A641FF", "#BCBD22FF",  "#FFBF50FF", "#8A60B0FF",  "#5a52cc", "#1F83B4FF", "#FF7F0EFF", "#7c2144", "#77c6c9", "#12A2A8FF", "#f94f4a", "#ce85c6", "#7d7d7d")
+
+
+library(ggtext)
+# plot
+ggplot(phyloseq_Rcomb_batFeces.melt_sum, aes(x = factor(Sample, levels = sample_order), y = Abundance, fill = Genus)) + 
+  geom_bar(stat = "identity", aes(fill = factor(Genus, levels = genus_order))) + 
+  labs(x="", y="%") + scale_fill_manual(values=cols, labels = c("*Prunus (africana)*", "*Ficus*", "*Olea*", "*Girardinia (diversifolia)*", "*Syzygium*", "Asteraceae", "*Podocarpus (milanjianus)*", "*Lobelia*", "*Passiflora (edulis)*", "*Buddleja (polystachya)*", "*Clematis*", "*Momordica*", "*Strombosia (scheffleri)*", "Others (<15% RRA)")) +
+  facet_wrap(~season, scales= "free_x", nrow=1) +
+  theme_classic() + 
+  theme(legend.position = "right", 
+        strip.background = element_blank(), 
+        axis.text.x.bottom = element_text(angle = 45, hjust = 1)) + scale_x_discrete(labels = c("345-J23-PS" = "345", "5-PS" = "5", "349-J23-PS" = "349", "6-PS" = "6", "368-PS" = "368", "344a-PS" = "344", "345-M23-PS" = "345", "257-PS" = "257", "263-PS" = "263", "347-PS" = "347", "346a-PS" = "346", "112-M22-PS" = "112", "169-M22-PS" = "169")) + xlab("Bat") + ylab("Relative Read Abundance (%)")  + theme(legend.title = element_blank(), legend.text = element_markdown())
+
+```
+
+
+
+
+### Diet Clustering Using Phyloseq Gap Statistic
+
+```{r}
+
+library(phyloseq)
+library(cluster)
+library(ggplot2)
+
+```
+
+
+```{r}
+theme_set(theme_bw())
+
+# Compute Gap Statistic
+
+pam1 = function(x, k){list(cluster = pam(x,k, cluster.only=TRUE))}
+x = phyloseq:::scores.pcoa(pcoa_uu_Rcomb_batFeces, display="sites")
+# gskmn = clusGap(x[, 1:2], FUN=kmeans, nstart=20, K.max = 6, B = 500)
+gs_pcoa_uu_Rcomb_batFeces = clusGap(x[, 1:2], FUN=pam1, K.max = 6, B = 50)
+
+gs_pcoa_uu_Rcomb_batFeces
+
+```
+
+```{r}
+
+# Define plot methods
+
+plot_clusgap = function(clusgap, title="Gap Statistic calculation results"){
+    require("ggplot2")
+    gstab = data.frame(clusgap$Tab, k=1:nrow(clusgap$Tab))
+    p = ggplot(gstab, aes(k, gap)) + geom_line() + geom_point(size=5)
+    p = p + geom_errorbar(aes(ymax=gap+SE.sim, ymin=gap-SE.sim))
+    p = p + ggtitle(title)
+    return(p)
+}
+
+
+gap_statistic_ordination = function(ord, FUNcluster, type="sites", K.max=11, axes=c(1:2), B=500, verbose=interactive(), ...){
+    require("cluster")
+    #   If "pam1" was chosen, use this internally defined call to pam
+    if(FUNcluster == "pam1"){
+        FUNcluster = function(x,k) list(cluster = pam(x, k, cluster.only=TRUE))     
+    }
+    # Use the scores function to get the ordination coordinates
+    x = phyloseq:::scores.pcoa(ord, display=type)
+    #   If axes not explicitly defined (NULL), then use all of them
+    if(is.null(axes)){axes = 1:ncol(x)}
+    #   Finally, perform, and return, the gap statistic calculation using cluster::clusGap  
+    clusGap(x[, axes], FUN=FUNcluster, K.max=K.max, B=B, verbose=verbose, ...)
+}
+
+
+```
+
+
+
+
+
+```{r}
+
+# Gap Statistics - Jaccard
+
+gsp_pcoa_j_Rcomb_batFeces = gap_statistic_ordination(pcoa_j_Rcomb_batFeces, "pam1", B=50, verbose=FALSE)
+print(gsp_pcoa_j_Rcomb_batFeces, method="Tibs2001SEmax")
+
+plot_clusgap(gsp_pcoa_j_Rcomb_batFeces)
+
+
+```
+
+
+
+
+```{r}
+
+# Gap Statistics - Bray-Curtis
+
+gsp_pcoa_bc_Rcomb_batFeces = gap_statistic_ordination(pcoa_bc_Rcomb_batFeces, "pam1", B=50, verbose=FALSE)
+print(gsp_pcoa_bc_Rcomb_batFeces, method="Tibs2001SEmax")
+
+plot_clusgap(gsp_pcoa_bc_Rcomb_batFeces)
+
+
+```
+
+
+
+
+```{r}
+
+# Gap Statistics - Unweighted UniFrac
+
+gsp_pcoa_uu_Rcomb_batFeces = gap_statistic_ordination(pcoa_uu_Rcomb_batFeces, "pam1", B=50, verbose=FALSE)
+print(gsp_pcoa_uu_Rcomb_batFeces, method="Tibs2001SEmax")
+
+plot_clusgap(gsp_pcoa_uu_Rcomb_batFeces)
+
+
+```
+
+
+```{r}
+
+# Gap Statistics - Weighted UniFrac
+
+gsp_pcoa_wu_Rcomb_batFeces = gap_statistic_ordination(pcoa_wu_Rcomb_batFeces, "pam1", B=50, verbose=FALSE)
+print(gsp_pcoa_wu_Rcomb_batFeces, method="Tibs2001SEmax")
+
+plot_clusgap(gsp_pcoa_wu_Rcomb_batFeces)
+
+```
+
+
+
+
+
+```{r}
+
+# Plot PCoA of Rcomb with Clusters - Jaccard
+
+#partitioning around medoids
+
+samp <- data.frame(sample_data(phyloseq_Rcomb_batFeces))
+
+samp$j_Rcomb_batFeces_cluster_2 <- factor(pam(j_Rcomb_batFeces, k=2, cluster.only = T))
+samp$j_Rcomb_batFeces_cluster_3 <- factor(pam(j_Rcomb_batFeces, k=3, cluster.only = T))
+samp$j_Rcomb_batFeces_cluster_4 <- factor(pam(j_Rcomb_batFeces, k=4, cluster.only = T))
+samp$j_Rcomb_batFeces_cluster_7 <- factor(pam(j_Rcomb_batFeces, k=7, cluster.only = T))
+samp$j_Rcomb_batFeces_cluster_11 <- factor(pam(j_Rcomb_batFeces, k=11, cluster.only = T))
+sample_data(phyloseq_Rcomb_batFeces) <- samp
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_j_Rcomb_batFeces, color="j_Rcomb_batFeces_cluster_2", label="season") + 
+  ggplot2::ggtitle("j PCoA with 2 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_j_Rcomb_batFeces, color="j_Rcomb_batFeces_cluster_4", label="sample.name") + 
+  ggplot2::ggtitle("j PCoA with 4 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_j_Rcomb_batFeces, color="j_Rcomb_batFeces_cluster_7", label="sample.name") + 
+  ggplot2::ggtitle("j PCoA with 7 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_j_Rcomb_batFeces, color="j_Rcomb_batFeces_cluster_11", label="sample.name") + 
+  ggplot2::ggtitle("j PCoA with 11 Clusters") 
+
+```
+
+
+
+
+```{r}
+
+# Plot PCoA of Rcomb with Clusters - Bray-Curtis
+
+#partitioning around medoids
+
+samp <- data.frame(sample_data(phyloseq_Rcomb_batFeces))
+
+samp$bc_Rcomb_batFeces_cluster_2 <- factor(pam(bc_Rcomb_batFeces, k=2, cluster.only = T))
+samp$bc_Rcomb_batFeces_cluster_4 <- factor(pam(bc_Rcomb_batFeces, k=4, cluster.only = T))
+samp$bc_Rcomb_batFeces_cluster_10 <- factor(pam(bc_Rcomb_batFeces, k=10, cluster.only = T))
+sample_data(phyloseq_Rcomb_batFeces) <- samp
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_bc_Rcomb_batFeces, color="bc_Rcomb_batFeces_cluster_2", label="season") + 
+  ggplot2::ggtitle("bc PCoA with 2 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_bc_Rcomb_batFeces, color="bc_Rcomb_batFeces_cluster_4", label="sample.name") + 
+  ggplot2::ggtitle("bc PCoA with 4 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_bc_Rcomb_batFeces, color="bc_Rcomb_batFeces_cluster_10", label="sample.name") + 
+  ggplot2::ggtitle("bc PCoA with 10 Clusters") 
+
+```
+
+
+
+```{r}
+
+# Plot PCoA of Rcomb with Clusters - Unweighted UniFrac
+
+#partitioning around medoids
+
+samp <- data.frame(sample_data(phyloseq_Rcomb_batFeces))
+
+samp$uu_Rcomb_batFeces_cluster_2 <- factor(pam(uu_Rcomb_batFeces, k=2, cluster.only = T))
+samp$uu_Rcomb_batFeces_cluster_3 <- factor(pam(uu_Rcomb_batFeces, k=3, cluster.only = T))
+samp$uu_Rcomb_batFeces_cluster_6 <- factor(pam(uu_Rcomb_batFeces, k=6, cluster.only = T))
+sample_data(phyloseq_Rcomb_batFeces) <- samp
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_uu_Rcomb_batFeces, color="uu_Rcomb_batFeces_cluster_2", label="season") + 
+  ggplot2::ggtitle("uu PCoA with 2 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_uu_Rcomb_batFeces, color="uu_Rcomb_batFeces_cluster_3", label="sample.name") + 
+  ggplot2::ggtitle("uu PCoA with 3 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_uu_Rcomb_batFeces, color="uu_Rcomb_batFeces_cluster_6", label="sample.name") + 
+  ggplot2::ggtitle("uu PCoA with 6 Clusters")
+
+```
+
+
+
+
+```{r}
+
+# Plot PCoA of Rcomb with Clusters - Weighted UniFrac
+
+#partitioning around medoids
+
+samp <- data.frame(sample_data(phyloseq_Rcomb_batFeces))
+
+samp$wu_Rcomb_batFeces_cluster_2 <- factor(pam(wu_Rcomb_batFeces, k=2, cluster.only = T))
+samp$wu_Rcomb_batFeces_cluster_5 <- factor(pam(wu_Rcomb_batFeces, k=5, cluster.only = T))
+samp$wu_Rcomb_batFeces_cluster_6 <- factor(pam(wu_Rcomb_batFeces, k=6, cluster.only = T))
+samp$wu_Rcomb_batFeces_cluster_8 <- factor(pam(wu_Rcomb_batFeces, k=8, cluster.only = T))
+sample_data(phyloseq_Rcomb_batFeces) <- samp
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_wu_Rcomb_batFeces, color="wu_Rcomb_batFeces_cluster_2", label="season") + 
+  ggplot2::ggtitle("wu PCoA with 2 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_wu_Rcomb_batFeces, color="wu_Rcomb_batFeces_cluster_5", label="sample.name") + 
+  ggplot2::ggtitle("wu PCoA with 5 Clusters") 
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_wu_Rcomb_batFeces, color="wu_Rcomb_batFeces_cluster_6", label="sample.name") + 
+  ggplot2::ggtitle("wu PCoA with 6 Clusters")
+
+plot_ordination(phyloseq_Rcomb_batFeces, pcoa_wu_Rcomb_batFeces, color="wu_Rcomb_batFeces_cluster_8", label="sample.name") + 
+  ggplot2::ggtitle("wu PCoA with 8 Clusters")
+
+```
+
+
+
+
+### ADONIS
+
+
+```{r}
+
+# Prep adonis
+
+library(vegan)
+
+metadata_Rcomb_batFeces <- data.frame(sample_data(phyloseq_Rcomb_batFeces.rarefied))
+
+```
+
+
+
+```{r}
+
+### TEST WHICH VARIABLES TO INCORPORATE FOR ADONIS! - JACCARD
+
+library(vegan)
+
+# Step 1: Define your distance matrix (e.g., Bray-Curtis)
+#done above
+
+# Step 2: Get all column pairs from metadata
+metacol <- c("season", "sex", "age", "forearm_mm", "weight_g", "SampleStart", "SampleEnd", "virus_detection_family", "DNA.conc", "NGS.conc", "Conc.score", "SampleDetail")
+col_pairs <- combn(metacol, 2, simplify = FALSE)
+
+# Step 3: Initialize results list
+results <- list()
+
+# Step 4: Loop through each pair of metadata columns
+for (i in seq_along(col_pairs)) {
+  pair <- col_pairs[[i]]
+  col1 <- pair[1]
+  col2 <- pair[2]
+  
+  # Run adonis2 with interaction term
+  fit <- adonis2(j_Rcomb_batFeces ~ metadata_Rcomb_batFeces[[col1]] + metadata_Rcomb_batFeces[[col2]], data=metadata_Rcomb_batFeces, perm=999, by="margin")
+
+  
+  # Extract and store results
+  results[[i]] <- data.frame(
+    V1 = col1,
+    V2 = col2,
+    R2_col1 = fit$R2[1],
+    F_model_col1 = fit$F[1],
+    p_value_col1 = fit$`Pr(>F)`[1],
+    R2_col2 = fit$R2[2],
+    F_model_col2 = fit$F[2],
+    p_value_col2 = fit$`Pr(>F)`[2],
+    pv1Subpv2 = fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2],
+    v1call = ifelse(fit$`Pr(>F)`[1] <= 0.05 & (fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2]) < 0, "Keep", "Toss")
+  )
+}
+
+# Combine all results into a single data frame
+final_results <- do.call(rbind, results)
+
+# View results
+final_results_sorted_j <- final_results[order(final_results$v1call, final_results$p_value_col1), ]
+final_results_keep <- filter(final_results_sorted_j, v1call == "Keep")
+var_to_keep <- as.list(unique(final_results_keep$V1))
+var_to_keep <- unlist(var_to_keep, recursive = TRUE)
+var_to_keep_j <- var_to_keep
+var_to_keep_j_v2s <- c()
+print(final_results_sorted_j)
+for (i in seq_along(var_to_keep)) {
+  var_to_keep_j_v2s <- append(var_to_keep_j_v2s, list(as.character(final_results_sorted_j[which(final_results_sorted_j$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][2])))
+  var_to_keep_j_v2s <- append(var_to_keep_j_v2s, "linked to")
+  var_to_keep_j_v2s <- append(var_to_keep_j_v2s, list(as.character(final_results_sorted_j[which(final_results_sorted_j$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][1])))
+}
+var_to_keep_j <- unlist(unique(var_to_keep_j), recursive = TRUE)
+var_to_keep_j_v2s <- unlist(var_to_keep_j_v2s, recursive = TRUE)
+print("V1s:")
+print(var_to_keep_j)
+print("V2s:")
+print(var_to_keep_j_v2s)
+```
+
+
+```{r}
+# check dispersion of variables (should be insig) - JACCARD
+# v1s
+beta_j_season <- betadisper(j_Rcomb_batFeces, metadata_Rcomb_batFeces$season)
+permutest(beta_j_season)
+beta_j_weight <- betadisper(j_Rcomb_batFeces, metadata_Rcomb_batFeces$weight_g)
+permutest(beta_j_weight)
+beta_j_age <- betadisper(j_Rcomb_batFeces, metadata_Rcomb_batFeces$age)
+permutest(beta_j_age)
+beta_j_sex <- betadisper(j_Rcomb_batFeces, metadata_Rcomb_batFeces$sex)
+permutest(beta_j_sex)
+
+```
+
+Of the following V1s:
+"season"   "weight_g" "age"      "sex"   
+Age was the only one that was significant and will therefore be removed from the model. SampleEnd was only linked to age, so that can be removed as well and will not be tested below. Sex was already tested so does not need to be retested as it will already be included in the model. Only NGS.conc and SampleDetail need to be tested below for potential inclusion in the model.
+V2s:
+"sex"          "linked to"    "season"       "NGS.conc"     "linked to"    "weight_g"     "SampleEnd"    "linked to"    "age"         
+"SampleDetail" "linked to"    "sex" 
+
+```{r}
+# check dispersion of variables (should be insig) - JACCARD
+# v2s
+beta_j_NGS.conc <- betadisper(j_Rcomb_batFeces, metadata_Rcomb_batFeces$NGS.conc)
+permutest(beta_j_NGS.conc)
+beta_j_SampleDetail <- betadisper(j_Rcomb_batFeces, metadata_Rcomb_batFeces$SampleDetail)
+permutest(beta_j_SampleDetail)
+
+```
+NGS.conc was not significant so it will be included in the Adonis model below. SampleDetail was significant so it will be removed. This now leaves us with season, weight_g, sex, NGS.conc (in that order).
+
+```{r}
+
+# ADONIS - JACCARD
+
+# adonis
+
+adonis_j_phyloseq_Rcomb_batFeces_keyvarBD_margin <- adonis2(j_Rcomb_batFeces ~ season + weight_g + sex + NGS.conc, data=metadata_Rcomb_batFeces, perm=999, by="margin")
+adonis_j_phyloseq_Rcomb_batFeces_keyvarBD_terms <- adonis2(j_Rcomb_batFeces ~ season + weight_g + sex + NGS.conc, data=metadata_Rcomb_batFeces, perm=999, by="terms")
+adonis_j_phyloseq_Rcomb_batFeces_keyvarBD_onedf <- adonis2(j_Rcomb_batFeces ~ season + weight_g + sex + NGS.conc, data=metadata_Rcomb_batFeces, perm=999, by="onedf")
+
+adonis_j_phyloseq_Rcomb_batFeces_keyvarBD_margin
+adonis_j_phyloseq_Rcomb_batFeces_keyvarBD_terms
+adonis_j_phyloseq_Rcomb_batFeces_keyvarBD_onedf
+
+```
+For the Jaccard distance matrix, season and sex were very significant, weight was a little significant, and NGS.conc was not at all significant. 57.6% of the variation in the data remains unexplained by the variables included.
+
+
+
+
+```{r}
+
+### TEST WHICH VARIABLES TO INCORPORATE FOR ADONIS! - BRAY CURTIS
+
+library(vegan)
+
+# Step 1: Define your distance matrix (e.g., Bray-Curtis)
+#done above
+
+# Step 2: Get all column pairs from metadata
+metacol <- c("season", "sex", "age", "forearm_mm", "weight_g", "SampleStart", "SampleEnd", "virus_detection_family", "DNA.conc", "NGS.conc", "Conc.score", "SampleDetail")
+col_pairs <- combn(metacol, 2, simplify = FALSE)
+
+# Step 3: Initialize results list
+results <- list()
+
+# Step 4: Loop through each pair of metadata columns
+for (i in seq_along(col_pairs)) {
+  pair <- col_pairs[[i]]
+  col1 <- pair[1]
+  col2 <- pair[2]
+  
+  # Run adonis2 with interaction term
+  fit <- adonis2(bc_Rcomb_batFeces ~ metadata_Rcomb_batFeces[[col1]] + metadata_Rcomb_batFeces[[col2]], data=metadata_Rcomb_batFeces, perm=999, by="margin")
+
+  
+  # Extract and store results
+  results[[i]] <- data.frame(
+    V1 = col1,
+    V2 = col2,
+    R2_col1 = fit$R2[1],
+    F_model_col1 = fit$F[1],
+    p_value_col1 = fit$`Pr(>F)`[1],
+    R2_col2 = fit$R2[2],
+    F_model_col2 = fit$F[2],
+    p_value_col2 = fit$`Pr(>F)`[2],
+    pv1Subpv2 = fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2],
+    v1call = ifelse(fit$`Pr(>F)`[1] <= 0.05 & (fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2]) < 0, "Keep", "Toss")
+  )
+}
+
+# Combine all results into a single data frame
+final_results <- do.call(rbind, results)
+
+# View results
+final_results_sorted_bc <- final_results[order(final_results$v1call, final_results$p_value_col1), ]
+final_results_keep <- filter(final_results_sorted_bc, v1call == "Keep")
+var_to_keep <- as.list(unique(final_results_keep$V1))
+var_to_keep <- unlist(var_to_keep, recursive = TRUE)
+var_to_keep_bc <- var_to_keep
+var_to_keep_bc_v2s <- c()
+print(final_results_sorted_bc)
+for (i in seq_along(var_to_keep)) {
+  var_to_keep_bc_v2s <- append(var_to_keep_bc_v2s, list(as.character(final_results_sorted_bc[which(final_results_sorted_bc$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][2])))
+  var_to_keep_bc_v2s <- append(var_to_keep_bc_v2s, "linked to")
+  var_to_keep_bc_v2s <- append(var_to_keep_bc_v2s, list(as.character(final_results_sorted_bc[which(final_results_sorted_bc$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][1])))
+}
+var_to_keep_bc <- unlist(unique(var_to_keep_bc), recursive = TRUE)
+var_to_keep_bc_v2s <- unlist(var_to_keep_bc_v2s, recursive = TRUE)
+print("V1s:")
+print(var_to_keep_bc)
+print("V2s:")
+print(var_to_keep_bc_v2s)
+```
+
+
+```{r}
+# check dispersion of variables (should be insig) - BRAY CURTIS
+# v1s
+beta_bc_season <- betadisper(bc_Rcomb_batFeces, metadata_Rcomb_batFeces$season)
+permutest(beta_bc_season)
+beta_bc_weight <- betadisper(bc_Rcomb_batFeces, metadata_Rcomb_batFeces$weight_g)
+permutest(beta_bc_weight)
+beta_bc_age <- betadisper(bc_Rcomb_batFeces, metadata_Rcomb_batFeces$age)
+permutest(beta_bc_age)
+beta_bc_sex <- betadisper(bc_Rcomb_batFeces, metadata_Rcomb_batFeces$sex)
+permutest(beta_bc_sex)
+
+```
+
+Of the following V1s:
+"season"   "weight_g" "age"      "sex"   
+Weight and age were the only two that were significant and will therefore be removed from the model. SampleEnd was only linked to weight, and SampleStart was only linked to age, so those two will be removed as well and will not be tested below. Sex was already tested so does not need to be retested as it will already be included in the model. Only SampleDetail needs to be tested below for potential inclusion in the model.
+V2s:
+"sex"          "linked to"    "season"       "SampleEnd"    "linked to"    "weight_g"     "SampleStart"  "linked to"    "age"         
+"SampleDetail" "linked to"    "sex" 
+
+```{r}
+# check dispersion of variables (should be insig) - BRAY CURTIS
+# v2s
+beta_bc_SampleDetail <- betadisper(bc_Rcomb_batFeces, metadata_Rcomb_batFeces$SampleDetail)
+permutest(beta_bc_SampleDetail)
+
+```
+SampleDetail was significant so it will not be included in the Adonis model below. This leaves us with season and sex (in that order).
+
+```{r}
+
+# ADONIS - BRAY CURTIS
+
+# adonis
+
+adonis_bc_phyloseq_Rcomb_batFeces_keyvarBD_margin <- adonis2(bc_Rcomb_batFeces ~ season + sex, data=metadata_Rcomb_batFeces, perm=999, by="margin")
+adonis_bc_phyloseq_Rcomb_batFeces_keyvarBD_terms <- adonis2(bc_Rcomb_batFeces ~ season + sex, data=metadata_Rcomb_batFeces, perm=999, by="terms")
+adonis_bc_phyloseq_Rcomb_batFeces_keyvarBD_onedf <- adonis2(bc_Rcomb_batFeces ~ season + sex, data=metadata_Rcomb_batFeces, perm=999, by="onedf")
+
+adonis_bc_phyloseq_Rcomb_batFeces_keyvarBD_margin
+adonis_bc_phyloseq_Rcomb_batFeces_keyvarBD_terms
+adonis_bc_phyloseq_Rcomb_batFeces_keyvarBD_onedf
+
+```
+For the Bray Curtis distance matrix, season was very significant and sex was a little significant. 74.4% of the variation in the data remains unexplained by the variables included.
+
+
+
+
+```{r}
+
+### TEST WHICH VARIABLES TO INCORPORATE FOR ADONIS! - UNWEIGHTED UNIFRAC
+
+library(vegan)
+
+# Step 1: Define your distance matrix (e.g., Bray-Curtis)
+#done above
+
+# Step 2: Get all column pairs from metadata
+metacol <- c("season", "sex", "age", "forearm_mm", "weight_g", "SampleStart", "SampleEnd", "virus_detection_family", "DNA.conc", "NGS.conc", "Conc.score", "SampleDetail")
+col_pairs <- combn(metacol, 2, simplify = FALSE)
+
+# Step 3: Initialize results list
+results <- list()
+
+# Step 4: Loop through each pair of metadata columns
+for (i in seq_along(col_pairs)) {
+  pair <- col_pairs[[i]]
+  col1 <- pair[1]
+  col2 <- pair[2]
+  
+  # Run adonis2 with interaction term
+  fit <- adonis2(uu_Rcomb_batFeces ~ metadata_Rcomb_batFeces[[col1]] + metadata_Rcomb_batFeces[[col2]], data=metadata_Rcomb_batFeces, perm=999, by="margin")
+
+  
+  # Extract and store results
+  results[[i]] <- data.frame(
+    V1 = col1,
+    V2 = col2,
+    R2_col1 = fit$R2[1],
+    F_model_col1 = fit$F[1],
+    p_value_col1 = fit$`Pr(>F)`[1],
+    R2_col2 = fit$R2[2],
+    F_model_col2 = fit$F[2],
+    p_value_col2 = fit$`Pr(>F)`[2],
+    pv1Subpv2 = fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2],
+    v1call = ifelse(fit$`Pr(>F)`[1] <= 0.05 & (fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2]) < 0, "Keep", "Toss")
+  )
+}
+
+# Combine all results into a single data frame
+final_results <- do.call(rbind, results)
+
+# View results
+final_results_sorted_uu <- final_results[order(final_results$v1call, final_results$p_value_col1), ]
+final_results_keep <- filter(final_results_sorted_uu, v1call == "Keep")
+var_to_keep <- as.list(unique(final_results_keep$V1))
+var_to_keep <- unlist(var_to_keep, recursive = TRUE)
+var_to_keep_uu <- var_to_keep
+var_to_keep_uu_v2s <- c()
+print(final_results_sorted_uu)
+for (i in seq_along(var_to_keep)) {
+  var_to_keep_uu_v2s <- append(var_to_keep_uu_v2s, list(as.character(final_results_sorted_uu[which(final_results_sorted_uu$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][2])))
+  var_to_keep_uu_v2s <- append(var_to_keep_uu_v2s, "linked to")
+  var_to_keep_uu_v2s <- append(var_to_keep_uu_v2s, list(as.character(final_results_sorted_uu[which(final_results_sorted_uu$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][1])))
+}
+var_to_keep_uu <- unlist(unique(var_to_keep_uu), recursive = TRUE)
+var_to_keep_uu_v2s <- unlist(var_to_keep_uu_v2s, recursive = TRUE)
+print("V1s:")
+print(var_to_keep_uu)
+print("V2s:")
+print(var_to_keep_uu_v2s)
+```
+
+
+```{r}
+# check dispersion of variables (should be insig) - UNWEIGHTED UNIFRAC
+# v1s
+beta_uu_season <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$season)
+permutest(beta_uu_season)
+beta_uu_SampleEnd <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$SampleEnd)
+permutest(beta_uu_SampleEnd)
+beta_uu_SampleStart <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$SampleStart)
+permutest(beta_uu_SampleStart)
+beta_uu_sex <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$sex)
+permutest(beta_uu_sex)
+
+```
+Of all the following V1s:
+"season"      "SampleEnd"   "SampleStart" "sex"  
+None were significant and therefore none will be removed from the model. NGS.conc, SampleDetail, and Conc.score need to be tested below for potential inclusion in the model.
+V2s:
+"NGS.conc"     "linked to"    "season"       "SampleDetail" "linked to"    "SampleEnd"    "SampleDetail" "linked to"    "SampleStart" 
+"Conc.score"   "linked to"    "sex" 
+```{r}
+# check dispersion of variables (should be insig) - UNWEIGHTED UNIFRAC
+# v2s
+beta_uu_NGS.conc <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$NGS.conc)
+permutest(beta_uu_NGS.conc)
+beta_uu_SampleDetail <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$SampleDetail)
+permutest(beta_uu_SampleDetail)
+beta_uu_Conc.score <- betadisper(uu_Rcomb_batFeces, metadata_Rcomb_batFeces$Conc.score)
+permutest(beta_uu_Conc.score)
+
+```
+
+NGS.conc was not significant so it will be included in the Adonis model below. SampleDetail and Conc.score were significant so they will be removed. This now leaves us with season, SampleEnd, SampleStart, sex, NGS.conc (in that order).
+
+```{r}
+
+# ADONIS - UNWEIGHTED UNIFRAC
+
+# adonis
+
+adonis_uu_phyloseq_Rcomb_batFeces_keyvarBD_margin <- adonis2(uu_Rcomb_batFeces ~ season + SampleEnd + SampleStart + sex + NGS.conc, data=metadata_Rcomb_batFeces, perm=999, by="margin")
+adonis_uu_phyloseq_Rcomb_batFeces_keyvarBD_terms <- adonis2(uu_Rcomb_batFeces ~ season + SampleEnd + SampleStart + sex + NGS.conc, data=metadata_Rcomb_batFeces, perm=999, by="terms")
+adonis_uu_phyloseq_Rcomb_batFeces_keyvarBD_onedf <- adonis2(uu_Rcomb_batFeces ~ season + SampleEnd + SampleStart + sex + NGS.conc, data=metadata_Rcomb_batFeces, perm=999, by="onedf")
+
+adonis_uu_phyloseq_Rcomb_batFeces_keyvarBD_margin
+adonis_uu_phyloseq_Rcomb_batFeces_keyvarBD_terms
+adonis_uu_phyloseq_Rcomb_batFeces_keyvarBD_onedf
+
+```
+For the unweighted unifrac distance matrix, season was very significant and no other variables were significant. 44.4% of the variation in the data remains unexplained by the variables included.
+
+
+
+
+```{r}
+
+### TEST WHICH VARIABLES TO INCORPORATE FOR ADONIS! - WEIGHTED UNIFRAC
+
+library(vegan)
+
+# Step 1: Define your distance matrix (e.g., Bray-Curtis)
+#done above
+
+# Step 2: Get all column pairs from metadata
+metacol <- c("season", "sex", "age", "forearm_mm", "weight_g", "SampleStart", "SampleEnd", "virus_detection_family", "DNA.conc", "NGS.conc", "Conc.score", "SampleDetail")
+col_pairs <- combn(metacol, 2, simplify = FALSE)
+
+# Step 3: Initialize results list
+results <- list()
+
+# Step 4: Loop through each pair of metadata columns
+for (i in seq_along(col_pairs)) {
+  pair <- col_pairs[[i]]
+  col1 <- pair[1]
+  col2 <- pair[2]
+  
+  # Run adonis2 with interaction term
+  fit <- adonis2(wu_Rcomb_batFeces ~ metadata_Rcomb_batFeces[[col1]] + metadata_Rcomb_batFeces[[col2]], data=metadata_Rcomb_batFeces, perm=999, by="margin")
+
+  
+  # Extract and store results
+  results[[i]] <- data.frame(
+    V1 = col1,
+    V2 = col2,
+    R2_col1 = fit$R2[1],
+    F_model_col1 = fit$F[1],
+    p_value_col1 = fit$`Pr(>F)`[1],
+    R2_col2 = fit$R2[2],
+    F_model_col2 = fit$F[2],
+    p_value_col2 = fit$`Pr(>F)`[2],
+    pv1Subpv2 = fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2],
+    v1call = ifelse(fit$`Pr(>F)`[1] <= 0.05 & (fit$`Pr(>F)`[1] - fit$`Pr(>F)`[2]) < 0, "Keep", "Toss")
+  )
+}
+
+# Combine all results into a single data frame
+final_results <- do.call(rbind, results)
+
+# View results
+final_results_sorted_wu <- final_results[order(final_results$v1call, final_results$p_value_col1), ]
+final_results_keep <- filter(final_results_sorted_wu, v1call == "Keep")
+var_to_keep <- as.list(unique(final_results_keep$V1))
+var_to_keep <- unlist(var_to_keep, recursive = TRUE)
+var_to_keep_wu <- var_to_keep
+var_to_keep_wu_v2s <- c()
+print(final_results_sorted_wu)
+for (i in seq_along(var_to_keep)) {
+  var_to_keep_wu_v2s <- append(var_to_keep_wu_v2s, list(as.character(final_results_sorted_wu[which(final_results_sorted_wu$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][2])))
+  var_to_keep_wu_v2s <- append(var_to_keep_wu_v2s, "linked to")
+  var_to_keep_wu_v2s <- append(var_to_keep_wu_v2s, list(as.character(final_results_sorted_wu[which(final_results_sorted_wu$V1 == var_to_keep[i], arr.ind = TRUE)[1], ][1])))
+}
+var_to_keep_wu <- unlist(unique(var_to_keep_wu), recursive = TRUE)
+var_to_keep_wu_v2s <- unlist(var_to_keep_wu_v2s, recursive = TRUE)
+print("V1s:")
+print(var_to_keep_wu)
+print("V2s:")
+print(var_to_keep_wu_v2s)
+
+```
+
+
+```{r}
+# check beta dispersion of variables (should be insig)
+# v1s
+beta_wu_season <- betadisper(wu_Rcomb_batFeces, metadata_Rcomb_batFeces$season)
+permutest(beta_wu_season)
+```
+For the following V1s:
+"season"
+Season was not significant and therefore will not be removed from the model. Sex needs to be tested below for potential inclusion in the model.
+V2s:
+"sex"       "linked to" "season"  
+```{r}
+# check beta dispersion of variables (should be insig)
+# v2s
+beta_wu_sex <- betadisper(wu_Rcomb_batFeces, metadata_Rcomb_batFeces$sex)
+permutest(beta_wu_sex)
+```
+
+Sex was not significant so it will be included in the Adonis model below. This leaves us with season and sex (in that order).
+
+```{r}
+
+# ADONIS - WEIGHTED UNIFRAC
+
+# adonis
+
+adonis_wu_phyloseq_Rcomb_batFeces_keyvarBD_margin <- adonis2(wu_Rcomb_batFeces ~ season + sex, data=metadata_Rcomb_batFeces, perm=999, by="margin")
+adonis_wu_phyloseq_Rcomb_batFeces_keyvarBD_terms <- adonis2(wu_Rcomb_batFeces ~ season + sex, data=metadata_Rcomb_batFeces, perm=999, by="terms")
+adonis_wu_phyloseq_Rcomb_batFeces_keyvarBD_onedf <- adonis2(wu_Rcomb_batFeces ~ season + sex, data=metadata_Rcomb_batFeces, perm=999, by="onedf")
+
+adonis_wu_phyloseq_Rcomb_batFeces_keyvarBD_margin
+adonis_wu_phyloseq_Rcomb_batFeces_keyvarBD_terms
+adonis_wu_phyloseq_Rcomb_batFeces_keyvarBD_onedf
+
+```
+For the weighted unifrac distance matrix, season and sex were both a little significant. 72.4% of the variation in the data remains unexplained by the variables included.
