@@ -1,0 +1,759 @@
+### Quality Control - FastQC ###
+
+# load in the fastqc module
+ml fastqc
+
+# Get quality data report for each 16S sample
+# run fastqc on all .fastq files, use 2 threads, put output into fastqc directory
+fastqc /projects/$USER/DTRA_seqs/MC/RawData/*.fastq.gz -t 2 -o /projects/$USER/DTRA_seqs/MC/FastQC
+
+# load in the multiqc module
+ml multiqc
+
+#run multiqc
+multiqc /projects/$USER/DTRA_seqs/MC/FastQC/*R1* -o qc -n /projects/$USER/DTRA_seqs/MC/FastQC/R1_multiqc
+multiqc /projects/$USER/DTRA_seqs/MC/FastQC/*R2* -o qc -n /projects/$USER/DTRA_seqs/MC/FastQC/R2_multiqc
+
+### Qiime2 Importation for 16S ###
+
+# Import sequence data into qiime as qiime artifact
+qiime tools import \
+  --type 'SampleData[PairedEndSequencesWithQuality]' \
+  --input-format CasavaOneEightSingleLanePerSampleDirFmt \
+  --input-path /projects/$USER/DTRA_seqs/MC/RawData \
+  --output-path /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/demultiplexed-sequences.qza
+
+# Create viewable summary of imported sequences
+qiime demux summarize \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/demultiplexed-sequences.qza \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/demultiplexed-sequences-summ.qzv
+
+
+### Qiime2 Denoising, Dereplicating, and Clustering for 16S ###
+
+# Quality filter with dada2
+# [ https://docs.qiime2.org/2024.2/plugins/available/dada2/denoise-paired/ ]
+#  Denoises paired-end sequences, dereplicates them, and filters chimeras
+# Trim the length of the primer off using dada2
+# F primer: GTGYCAGCMGCCGCGGTAA (19)
+# R primer: GGACTACNVGGGTWTCTAAT (20)
+
+# Use dada2 to denoise, dereplicate, merge, and filter out chimeras
+qiime dada2 denoise-paired \
+  --i-demultiplexed-seqs /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/demultiplexed-sequences.qza \
+  --p-trim-left-f 19 \
+  --p-trim-left-r 20 \
+  --p-trunc-len-f 250 \
+  --p-trunc-len-r 238 \
+  --o-representative-sequences /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/asv-sequences-0.qza \
+  --o-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-0.qza \
+  --o-denoising-stats /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/dada2-stats.qza
+  
+# Get dada2 filter stats 
+qiime metadata tabulate \
+  --m-input-file /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/dada2-stats.qza \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/dada2-stats-summ.qzv
+  
+# Get seq summaries
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-0.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/feature-table-0-summ.qzv
+qiime feature-table tabulate-seqs \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/asv-sequences-0.qza \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/asv-sequences-0-summ.qzv
+
+### Pre-classification Filtering ###
+
+# Make visualization of metadata
+qiime metadata tabulate \
+  --m-input-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/metadata-summ.qzv
+
+# Filter out any ASVs with a total frequency of less than 100
+qiime feature-table filter-features \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-0.qza \
+  --p-min-frequency 100 \
+  --o-filtered-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-1.qza
+
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-1.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/feature-table-1-summ.qzv
+
+# Update the actual sequence file
+qiime feature-table filter-seqs \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/asv-sequences-0.qza \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-1.qza \
+  --o-filtered-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/asv-sequences-1.qza
+
+## Greengenes2 2022.10 from 515F/806R region of sequences ##
+# Download: Greengenes2 2022.10 from 515F/806R region of sequences
+# UUID: 32489596-075f-44ff-a0ad-0a5c43a80b2c
+# SHA256: 643fd395ada320140838f12c1d395fc88ae950128a83d3a3ac55625e1d21f337
+# Sklearn Version: 0.24.1
+# Date Trained: 2022-10-20
+# Forum Submitter: wasade
+# Notes: Greengenes2 has succeeded Greengenes 13_8
+	# Greengenes2 has succeeded Greengenes 13_8. If you still need to access the outdated 13_8 classifiers, 
+	# for example to reproduce old results or to compare against new classifiers, you can access them through older QIIME 2 versions.
+# Citations: McDonald et al. (2023), Bokulich et al. (2018)
+
+
+### 16S V4 microbiome Classification with greengenes2 for 16S ###
+
+qiime feature-classifier classify-sklearn \
+  --i-classifier /projects/$USER/DTRA_seqs/MC/Qiime2/Classifiers/gg2_2022_10_backbone.v4.nb.qza \
+  --i-reads /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/asv-sequences-1.qza \
+  --o-classification /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-taxonomy.qza
+  
+qiime metadata tabulate \
+  --m-input-file /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-taxonomy.qza \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-taxonomy.qzv
+
+
+### Greengenes2 Classified Taxonomy Filtering for 16S ###
+
+# Filter to remove hits that don't at least have phyla level, remove chloro and mito
+qiime taxa filter-table \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/feature-table-1.qza \
+  --i-taxonomy /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-taxonomy.qza \
+  --p-mode contains \
+  --p-include p__ \
+  --p-exclude 'p__;,Chloroplast,Mitochondria' \
+  --o-filtered-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza
+  
+  
+# Remove from dataset
+qiime feature-table filter-seqs \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/asv-sequences-1.qza \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --o-filtered-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-2.qza
+  
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-feature-table-2-summ.qzv
+
+
+### Greengenes2 Classified Diversity Statistics & Plots for 16S ###
+
+# Make taxonomic barplots
+qiime taxa barplot \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --i-taxonomy /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-taxonomy.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-taxa-bar-plots-1.qzv
+  
+
+# Make alpha diversity rarefaction plot
+# Check what depth to set
+qiime diversity alpha-rarefaction \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --p-metrics shannon \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --p-max-depth 107272 \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-shannon-rarefaction-plot.qzv
+  
+
+# Make beta diversity rarefaction plot
+# Check what depth to set
+qiime diversity beta-rarefaction \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --p-metric braycurtis \
+  --p-clustering-method nj \
+  --p-sampling-depth 107272 \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-braycurtis-rarefaction-plot.qzv
+
+# Get information for decontam #
+
+# export feature table
+qiime tools export \
+  --input-path /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --output-path /projects/$USER/DTRA_seqs/MC/Qiime2/Exports/gg2-feature-table-2
+
+# Locally, cd into the folder with these files and convert them to .tsvs using biom
+biom convert -i gg2-feature-table.biom -o gg2-feature-table.tsv --to-tsv
+
+# Filter based on decontam
+# Remove all features with fewer than 100 reads across samples (have already done this)
+# Remove all features listed in file. These are the ones we identified using the "frequency" algorithm in decontam.
+qiime feature-table filter-features \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-2.qza \
+  --p-min-frequency 100 \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/decontam/gg2-freq-contaminants.tsv \
+  --p-exclude-ids TRUE \
+  --o-filtered-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-3.qza
+  
+# Remove from dataset
+qiime feature-table filter-seqs \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-2.qza \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-3.qza \
+  --o-filtered-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-3.qza
+  
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-3.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-feature-table-3-summ.qzv
+  
+qiime feature-table filter-samples \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-3.qza \
+  --p-min-frequency 100000 \
+  --o-filtered-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-4.qza
+
+# Remove from dataset
+qiime feature-table filter-seqs \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-3.qza \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-4.qza \
+  --o-filtered-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-4.qza
+  
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-4.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-feature-table-4-summ.qzv
+  
+# Filter for all bat feces
+qiime feature-table filter-samples \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-4.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --p-where "\"Sample-Detail\" IN ('BatFeces', 'FecesOnCottonSwab')" \
+  --o-filtered-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza
+  
+# Remove from dataset
+qiime feature-table filter-seqs \
+  --i-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-4.qza \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --o-filtered-data /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-batFeces.qza
+  
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-feature-table-batFeces-summ.qzv
+
+
+# Make visualization of metadata
+qiime metadata tabulate \
+  --m-input-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/metadata-batFeces-summ.qzv
+  
+# Get batFeces feature table
+qiime feature-table summarize \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --m-sample-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-feature-table-batFeces-summ.qzv
+
+# Make taxonomic barplots
+qiime taxa barplot \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --i-taxonomy /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-taxonomy.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-taxa-bar-plots-batFeces.qzv
+  
+
+# Make alpha diversity rarefaction plot
+# Check what depth to set
+qiime diversity alpha-rarefaction \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --p-metrics shannon \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --p-max-depth 100000 \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-shannon-rarefaction-plot-batFeces.qzv
+  
+
+# Make beta diversity rarefaction plot
+# Check what depth to set
+qiime diversity beta-rarefaction \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --p-metric braycurtis \
+  --p-clustering-method nj \
+  --p-sampling-depth 100000 \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-braycurtis-rarefaction-plot-batFeces.qzv
+
+
+# Make phylogeny for downstream applications
+qiime phylogeny align-to-tree-mafft-fasttree \
+  --i-sequences /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-asv-sequences-batFeces.qza \
+  --o-alignment /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-phylogeny-align-to-tree-mafft-fasttree-alignment.qza \
+  --o-masked-alignment /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-phylogeny-align-to-tree-mafft-fasttree-masked_alignment.qza \
+  --o-tree /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-phylogeny-align-to-tree-mafft-fasttree-tree.qza \
+  --o-rooted-tree /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-phylogeny-align-to-tree-mafft-fasttree-rooted_tree.qza
+
+
+# Get diversity metrics
+qiime diversity core-metrics-phylogenetic \
+  --i-phylogeny /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-phylogeny-align-to-tree-mafft-fasttree-rooted_tree.qza \
+  --i-table /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-feature-table-batFeces.qza \
+  --p-sampling-depth 100000 \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --output-dir /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces
+
+# Get alpha diversity stats - observed_features
+qiime diversity alpha-group-significance \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/observed_features_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-group-sig-obs-feats-batFeces.qzv
+# Get alpha diversity stats - shannon
+qiime diversity alpha-group-significance \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/shannon_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-group-sig-shannon-batFeces.qzv
+# Get alpha diversity stats - evenness
+qiime diversity alpha-group-significance \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/evenness_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-group-sig-evenness-batFeces.qzv
+# Get alpha diversity stats - faith_pd
+qiime diversity alpha-group-significance \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/faith_pd_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-group-sig-faith_pd-batFeces.qzv
+
+# Get alpha diversity stats for numeric values - obs-feats
+qiime diversity alpha-correlation \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/observed_features_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --p-method 'spearman' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-correlation-obs-feats-batFeces.qzv
+
+# Get alpha diversity stats for numeric values - shannon
+qiime diversity alpha-correlation \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/shannon_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --p-method 'spearman' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-correlation-shannon-batFeces.qzv
+
+# Get alpha diversity stats for numeric values - evenness
+qiime diversity alpha-correlation \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/evenness_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --p-method 'spearman' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-correlation-evenness-batFeces.qzv
+ 
+# Get alpha diversity stats for numeric values - faith_pd
+qiime diversity alpha-correlation \
+  --i-alpha-diversity /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/faith_pd_vector.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --p-method 'spearman' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-alpha-correlation-faith_pd-batFeces.qzv
+ 
+
+### CATEGORICAL ###
+
+# SEASON #
+
+# Get beta diversity stats - jaccard
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'season' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-season-jaccard-batFeces.qzv
+ 
+# Get beta diversity stats - bray_curtis
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'season' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-season-bray_curtis-batFeces.qzv
+
+# Get beta diversity stats - unweighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'season' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-season-unweighted_unifrac-batFeces.qzv
+
+# Get beta diversity stats - weighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'season' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-season-weighted_unifrac-batFeces.qzv
+
+
+# SEX #
+
+# Get beta diversity stats - jaccard
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'sex' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-sex-jaccard-batFeces.qzv
+ 
+# Get beta diversity stats - bray_curtis
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'sex' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-sex-bray_curtis-batFeces.qzv
+
+
+# Get beta diversity stats - unweighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'sex' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-sex-unweighted_unifrac-batFeces.qzv
+
+# Get beta diversity stats - weighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'sex' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-sex-weighted_unifrac-batFeces.qzv
+
+
+# DietType_wuR12C8 #
+
+# Get beta diversity stats - jaccard
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuR12C8' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuR12C8-jaccard-batFeces.qzv
+ 
+# Get beta diversity stats - bray_curtis
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuR12C8' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuR12C8-bray_curtis-batFeces.qzv
+
+
+# Get beta diversity stats - unweighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuR12C8' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuR12C8-unweighted_unifrac-batFeces.qzv
+
+# Get beta diversity stats - weighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuR12C8' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuR12C8-weighted_unifrac-batFeces.qzv
+
+
+# DietType_wuRcombC6 #
+
+# Get beta diversity stats - jaccard
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuRcombC6' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuRcombC6-jaccard-batFeces.qzv
+ 
+# Get beta diversity stats - bray_curtis
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuRcombC6' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuRcombC6-bray_curtis-batFeces.qzv
+
+
+# Get beta diversity stats - unweighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuRcombC6' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuRcombC6-unweighted_unifrac-batFeces.qzv
+
+# Get beta diversity stats - weighted_unifrac
+qiime diversity beta-group-significance \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'DietType_wuRcombC6' \
+  --p-method 'permanova' \
+  --o-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-group-significance-permanova-DietType_wuRcombC6-weighted_unifrac-batFeces.qzv
+
+
+### NUMERIC ###
+
+# Beta diversity stats for numeric variables - unweighted_unifrac - weight_g
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'weight_g' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'weight_g' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-weight_g-unweighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-weight_g-unweighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - weighted_unifrac - weight_g
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'weight_g' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'weight_g' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-weight_g-weighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-weight_g-weighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - jaccard - weight_g
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'weight_g' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'weight_g' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-weight_g-jaccard-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-weight_g-jaccard-batFeces.qzv
+
+# Beta diversity stats for numeric variables - bray_curtis - weight_g
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'weight_g' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'weight_g' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-weight_g-bray_curtis-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-weight_g-bray_curtis-batFeces.qzv
+
+# Beta diversity stats for numeric variables - unweighted_unifrac - SampleStart
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleStart' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleStart' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleStart-unweighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleStart-unweighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - weighted_unifrac - SampleStart
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleStart' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleStart' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleStart-weighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleStart-weighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - jaccard - SampleStart
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleStart' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleStart' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleStart-jaccard-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleStart-jaccard-batFeces.qzv
+
+# Beta diversity stats for numeric variables - bray_curtis - SampleStart
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleStart' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleStart' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleStart-bray_curtis-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleStart-bray_curtis-batFeces.qzv
+
+# Beta diversity stats for numeric variables - unweighted_unifrac - SampleEnd
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleEnd' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleEnd' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleEnd-unweighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleEnd-unweighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - weighted_unifrac - SampleEnd
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleEnd' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleEnd' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleEnd-weighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleEnd-weighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - jaccard - SampleEnd
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleEnd' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleEnd' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleEnd-jaccard-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleEnd-jaccard-batFeces.qzv
+
+# Beta diversity stats for numeric variables - bray_curtis - SampleEnd
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'SampleEnd' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'SampleEnd' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-SampleEnd-bray_curtis-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-SampleEnd-bray_curtis-batFeces.qzv
+
+# Beta diversity stats for numeric variables - unweighted_unifrac - GPS_SiteDiversity_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteDiversity_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteDiversity_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteDiversity_pct-unweighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteDiversity_pct-unweighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - weighted_unifrac - GPS_SiteDiversity_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteDiversity_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteDiversity_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteDiversity_pct-weighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteDiversity_pct-weighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - jaccard - GPS_SiteDiversity_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteDiversity_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteDiversity_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteDiversity_pct-jaccard-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteDiversity_pct-jaccard-batFeces.qzv
+
+# Beta diversity stats for numeric variables - bray_curtis - GPS_SiteDiversity_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteDiversity_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteDiversity_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteDiversity_pct-bray_curtis-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteDiversity_pct-bray_curtis-batFeces.qzv
+
+# Beta diversity stats for numeric variables - unweighted_unifrac - GPS_SiteConsistency_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteConsistency_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteConsistency_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteConsistency_pct-unweighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteConsistency_pct-unweighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - weighted_unifrac - GPS_SiteConsistency_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteConsistency_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteConsistency_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteConsistency_pct-weighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteConsistency_pct-weighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - jaccard - GPS_SiteConsistency_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteConsistency_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteConsistency_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteConsistency_pct-jaccard-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteConsistency_pct-jaccard-batFeces.qzv
+
+# Beta diversity stats for numeric variables - bray_curtis - GPS_SiteConsistency_pct
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces-GPS.tsv \
+  --m-metadata-column 'GPS_SiteConsistency_pct' \
+  --p-method 'spearman' \
+  --p-intersect-ids True \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'GPS_SiteConsistency_pct' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-GPS_SiteConsistency_pct-bray_curtis-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-GPS_SiteConsistency_pct-bray_curtis-batFeces.qzv
+
+# Beta diversity stats for numeric variables - unweighted_unifrac - forearm_mm
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/unweighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'forearm_mm' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'forearm_mm' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-forearm_mm-unweighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-forearm_mm-unweighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - weighted_unifrac - forearm_mm
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/weighted_unifrac_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'forearm_mm' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'forearm_mm' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-forearm_mm-weighted_unifrac-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-forearm_mm-weighted_unifrac-batFeces.qzv
+
+# Beta diversity stats for numeric variables - jaccard - forearm_mm
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/jaccard_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'forearm_mm' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'forearm_mm' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-forearm_mm-jaccard-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-forearm_mm-jaccard-batFeces.qzv
+
+# Beta diversity stats for numeric variables - bray_curtis - forearm_mm
+qiime diversity beta-correlation \
+  --i-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-diversity-core-metrics-phylogenetic-batFeces/bray_curtis_distance_matrix.qza \
+  --m-metadata-file /projects/$USER/DTRA_seqs/MC/Qiime2/Metadata/MC-sample-metadata-batFeces.tsv \
+  --m-metadata-column 'forearm_mm' \
+  --p-method 'spearman' \
+  --p-label1 'Distance_Matrix' \
+  --p-label2 'forearm_mm' \
+  --o-metadata-distance-matrix /projects/$USER/DTRA_seqs/MC/Qiime2/Artifacts/gg2-beta-correlation-forearm_mm-bray_curtis-batFeces.qza \
+  --o-mantel-scatter-visualization /projects/$USER/DTRA_seqs/MC/Qiime2/Visualizations/gg2-beta-correlation-forearm_mm-bray_curtis-batFeces.qzv
